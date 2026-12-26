@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Office</title>
+<style>
+  :root{--bg:#0f1220;--panel:#191d30;--line:#2c3250;--ink:#eef0f8;--soft:#a2a9c4;--accent:#5b74ff}
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;margin:0;padding:24px;max-width:1200px;margin-inline:auto}
+  h1{margin:0;font-size:22px} h2{margin:24px 0 8px;font-size:15px}
+  .soft{color:var(--soft);font-size:13px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  form{display:grid;gap:8px;margin-top:16px}
+  .fields{display:flex;gap:8px;flex-wrap:wrap}
+  .fields input{flex:1;min-width:220px}
+  select,input,textarea,button{font:inherit;font-size:14px;border-radius:8px;border:1px solid var(--line);padding:8px 10px;background:var(--bg);color:var(--ink)}
+  textarea{min-height:80px;resize:vertical}
+  button{background:var(--accent);border:0;color:#fff;cursor:pointer}
+  button.plain{background:transparent;border:1px solid var(--line);color:var(--ink)}
+  :focus-visible{outline:2px solid #fff;outline-offset:2px}
+  #problem{color:#ffb4b4;font-size:13px;min-height:1em}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+  .card{display:flex;flex-direction:column;gap:8px}
+  .card .top,.card .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .card p{margin:0}
+  .status{font-size:12px;padding:2px 8px;border-radius:99px;background:#353b5a;white-space:nowrap}
+  .Working{background:#ffe08a;color:#222}.Done{background:#b8f0c0;color:#222}
+  .Error{background:#f8b4b4;color:#222}.approval{background:#ffc48a;color:#222}
+  pre{background:#0a0c16;color:#a6f0a6;font-size:11px;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;border-radius:6px;margin:0}
+  pre:empty{display:none}
+  #reports{display:flex;flex-wrap:wrap;gap:6px}
+  #reportText{margin-top:8px;max-height:320px}
+  .tabs{display:flex;gap:8px;margin-top:16px}
+  #room{display:block;width:100%;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:#141829;image-rendering:pixelated}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+  <h1>AI Office</h1>
+  <div class="soft">You are the CEO. <span id="summary">Connecting…</span></div>
+
+  <form id="form" class="panel">
+    <div class="fields">
+      <select id="who" aria-label="Employee"></select>
+      <input id="project" aria-label="Project folder" placeholder="Project folder (optional), e.g. /home/you/barber-app">
+    </div>
+    <textarea id="task" aria-label="Task" placeholder="What should they do?"></textarea>
+    <div class="fields"><button>Give task</button><span id="problem" role="alert"></span></div>
+  </form>
+
+  <div class="tabs">
+    <button type="button" id="showRoom">Office</button>
+    <button type="button" id="showCards" class="plain">Cards</button>
+  </div>
+  <canvas id="room" width="680" height="460" role="img" aria-label="Pixel office showing each employee. The Cards view has the same information as text."></canvas>
+  <div id="office" hidden></div>
+
+  <h2>Reports</h2>
+  <div id="reports"></div>
+  <pre id="reportText"></pre>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const ORDER = ['CEO desk', 'Product', 'Engineering', 'QA', 'Research'];
+  const HEADS = ['product-manager', 'cto', 'qa-head', 'research-head'];
+  const label = (name) => name === 'main' ? 'Main chat (picks the right person)' : name;
+  const cards = {};
+
+  const post = (url, data) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function build(agents) {
+    const rank = (d) => (ORDER.indexOf(d) + 1) || 99;
+    const groups = {};
+    for (const a of agents) (groups[a.department] ||= []).push(a);
+    for (const dept of Object.keys(groups).sort((x, y) => rank(x) - rank(y))) {
+      const list = groups[dept].sort((x, y) => HEADS.includes(y.name) - HEADS.includes(x.name) || x.name.localeCompare(y.name));
+      const grid = el('div', 'grid');
+      $('office').append(el('h2', '', dept), grid);
+      for (const a of list) {
+        const card = el('div', 'panel card');
+        const top = el('div', 'top');
+        const status = el('span', 'status');
+        top.append(el('b', '', label(a.name) + (HEADS.includes(a.name) ? ' · head' : '')), status);
+        const task = el('p', 'soft');
+        const row = el('div', 'row');
+        const button = el('button');
+        button.type = 'button';
+        row.append(el('span', 'soft', a.model), button);
+        const log = el('pre');
+        card.append(top, el('p', 'soft', a.description), task, row, log);
+        grid.append(card);
+        $('who').add(new Option(label(a.name), a.name));
+        cards[a.name] = { status, task, button, log };
+      }
+    }
+    $('who').value = 'main';
+  }
+
+  function update(agents) {
+    for (const a of agents) {
+      const c = cards[a.name];
+      if (!c) continue;
+      c.status.textContent = a.status;
+      c.status.className = 'status ' + (a.status === 'Needs approval' ? 'approval' : a.status);
+      c.task.textContent = a.task ? 'Task: ' + a.task.slice(0, 160) : '';
+      c.button.textContent = a.running ? 'Stop' : 'Give task';
+      c.button.className = a.running ? '' : 'plain';
+      c.button.onclick = () => {
+        if (a.running) return post('/stop', { name: a.name });
+        $('who').value = a.name;
+        $('task').focus();
+      };
+      if (c.log.textContent !== a.log) { c.log.textContent = a.log; c.log.scrollTop = c.log.scrollHeight; }
+    }
+    const busy = agents.filter((a) => a.status === 'Working').length;
+    $('summary').textContent = `${agents.length - 1} employees, ${busy} working now.`;
+  }
+
+  function showReports(reports) {
+    $('reports').replaceChildren(...(reports.length ? reports.map((r) => {
+      const b = el('button', 'plain', r.name);
+      b.onclick = async () => { $('reportText').textContent = await (await fetch('/report?name=' + encodeURIComponent(r.name))).text(); };
+      return b;
+    }) : [el('span', 'soft', 'No reports yet. Employees write them when they finish a task.')]));
+  }
+
+  $('form').onsubmit = async (e) => {
+    e.preventDefault();
+    $('problem').textContent = '';
+    const res = await post('/start', { name: $('who').value, task: $('task').value, project: $('project').value.trim() });
+    if (res.ok) $('task').value = '';
+    else $('problem').textContent = await res.text();
+  };
+
+  // ---------- Pixel office ----------
+  const canvas = $('room');
+  const g = canvas.getContext('2d');
+  const TW = 48, TH = 24, OX = 316, OY = 112, COLS = 14, ROWS = 12;
+  const DESKS = {
+    'Product': [[2,1],[5,1],[8,1]],
+    'Engineering': [[2,4],[5,4],[8,4],[2,7],[5,7],[8,7]],
+    'QA': [[11,1],[11,4]],
+    'Research': [[11,7],[11,10]],
+    'CEO desk': [[5,10]],
+  };
+  const SPARE = [[2,10],[8,10]];
+  const SHIRT = { 'Product': '#e8739b', 'Engineering': '#5b8cff', 'QA': '#49b879', 'Research': '#b985e8', 'CEO desk': '#f0b441' };
+  const SHORT = { main: 'main chat', 'product-manager': 'product', 'business-analyst': 'analyst', 'ui-ux-designer': 'designer', 'tech-lead': 'tech lead', 'frontend-developer': 'frontend', 'backend-developer': 'backend', 'code-reviewer': 'reviewer', 'devops-engineer': 'devops', 'qa-head': 'qa head', 'research-head': 'research' };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const people = {};
+
+  const iso = (x, y) => [Math.round(OX + (x - y) * TW / 2), Math.round(OY + (x + y) * TH / 2)];
+  function poly(color, pts) {
+    g.fillStyle = color;
+    g.beginPath();
+    pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+    g.fill();
+  }
+  const box = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), w, h); };
+  function write(text, x, y, color, size = 10) {
+    g.font = `bold ${size}px monospace`;
+    g.textAlign = 'center';
+    g.fillStyle = '#0009';
+    g.fillText(text, x + 1, y + 1);
+    g.fillStyle = color;
+    g.fillText(text, x, y);
+  }
+
+  function seatPeople(agents) {
+    const used = {};
+    let spare = 0;
+    for (const a of agents) {
+      const n = used[a.department] = (used[a.department] ?? -1) + 1;
+      const desk = DESKS[a.department]?.[n] || SPARE[spare++ % SPARE.length];
+      const p = people[a.name] ||= { desk, x: desk[0] + 1.3, y: desk[1] + 0.9, tx: null, ty: null, rest: 0 };
+      p.data = a;
+    }
+  }
+
+  // Working people walk to their chair. Everyone else stands or strolls near their desk.
+  function move(p, dt, now) {
+    const [dx, dy] = p.desk;
+    const status = p.data.status;
+    if (status === 'Working') [p.tx, p.ty] = [dx + 0.35, dy + 1.15];
+    else if (status !== 'Idle' && status !== 'Done') [p.tx, p.ty] = [dx + 1.3, dy + 0.9];
+    else if (p.tx === null || now > p.rest) {
+      [p.tx, p.ty] = still ? [dx + 1.3, dy + 0.9] : [dx + 0.6 + Math.random(), dy + 0.9 + Math.random() * 0.8];
+      p.rest = now + 3000 + Math.random() * 6000;
+    }
+    const gap = Math.hypot(p.tx - p.x, p.ty - p.y);
+    const step = still ? gap : Math.min(gap, dt * (status === 'Working' ? 1.8 : 0.6));
+    p.walking = gap > 0.03;
+    if (gap) { p.x += (p.tx - p.x) / gap * step; p.y += (p.ty - p.y) / gap * step; }
+  }
+
+  function drawRoom() {
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++)
+      poly((x + y) % 2 ? '#8b6f55' : '#96795d', [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)]);
+    const up = ([x, y], h) => [x, y - h];
+    const wall = (color, a, b) => poly(color, [a, b, up(b, 90), up(a, 90)]);
+    wall('#56618f', iso(0, 0), iso(COLS, 0));
+    wall('#47507a', iso(0, 0), iso(0, ROWS));
+    const pane = (color, a, b, low, high) => poly(color, [up(a, low), up(b, low), up(b, high), up(a, high)]);
+    for (const x of [1.5, 9, 11.5]) pane('#a9d8f5', iso(x, 0), iso(x + 1.6, 0), 30, 70);
+    for (const y of [2, 6, 9.5]) pane('#8fc0e6', iso(0, y), iso(0, y + 1.6), 30, 70);
+    pane('#20263f', iso(4.3, 0), iso(7.9, 0), 22, 74);
+    pane('#f3f5fa', iso(4.4, 0), iso(7.8, 0), 26, 70);
+    const [bx, by] = iso(6.1, 0);
+    write('AI OFFICE', bx, by - 46, '#3a4478', 12);
+    Object.entries(SHIRT).forEach(([dept, color], i) => {
+      box(color, 14, 376 + i * 15, 9, 9);
+      g.font = 'bold 10px monospace';
+      g.textAlign = 'left';
+      g.fillStyle = '#eef0f8';
+      g.fillText(dept, 29, 384 + i * 15);
+    });
+  }
+
+  function drawPlant(x, y) {
+    const [sx, sy] = iso(x, y);
+    box('#b5623c', sx - 6, sy - 10, 12, 10);
+    box('#2f8f52', sx - 9, sy - 22, 18, 12);
+    box('#43b26a', sx - 5, sy - 30, 10, 10);
+  }
+
+  function drawDesk(p, now) {
+    const [x, y] = p.desk;
+    const top = [iso(x, y), iso(x + 1.3, y), iso(x + 1.3, y + 0.7), iso(x, y + 0.7)].map(([a, b]) => [a, b - 16]);
+    for (const [a, b] of [top[0], top[1], top[2], top[3]]) box('#4a3424', a - 1, b, 3, 16);
+    poly('#c99a6b', top);
+    poly('#9c7249', [top[3], top[2], [top[2][0], top[2][1] + 4], [top[3][0], top[3][1] + 4]]);
+    const [mx, my] = iso(x + 0.6, y + 0.25);
+    const on = p.data.status === 'Working';
+    box('#1b1f30', mx - 2, my - 20, 4, 5);
+    box('#1b1f30', mx - 11, my - 37, 22, 17);
+    box(on ? '#7ef0b0' : '#39415e', mx - 9, my - 35, 18, 13);
+    if (on) for (let i = 0; i < 3; i++)
+      box('#15613c', mx - 7, my - 33 + i * 4, 5 + ((i * 5 + Math.floor(now / 250)) % 9), 1);
+  }
+
+  function drawPerson(p, now) {
+    const [sx, sy] = iso(p.x, p.y);
+    const a = p.data;
+    const atDesk = a.status === 'Working' && !p.walking;
+    const frame = still ? 0 : Math.floor(now / (atDesk ? 160 : 220)) % 2;
+    const bob = p.walking && frame ? 2 : 0;
+    const shirt = SHIRT[a.department] || '#9aa3c7';
+    box('#0004', sx - 9, sy - 2, 18, 4);
+    if (atDesk) {
+      box('#2a2f48', sx - 9, sy - 10, 18, 10);                 // chair
+    } else {
+      box('#2b2f45', sx - 6, sy - 9 + (frame && p.walking ? -2 : 0), 4, 9); // legs
+      box('#2b2f45', sx + 2, sy - 9 + (!frame && p.walking ? -2 : 0), 4, 9);
+    }
+    const y = sy - bob;
+    box(shirt, sx - 7, y - 23, 14, 15);                        // body
+    const hands = atDesk && frame ? 3 : 0;
+    box('#f1c39b', sx - 10, y - 19 - hands, 3, 8);             // arms
+    box('#f1c39b', sx + 7, y - 22 + hands, 3, 8);
+    box('#f1c39b', sx - 6, y - 34, 12, 11);                    // head
+    const hair = ['#3b2a20', '#1d1d26', '#a5672f', '#d9b15b'][[...a.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 4];
+    box(hair, sx - 7, y - 37, 14, 6);
+    if (atDesk) box(hair, sx - 6, y - 32, 12, 7);              // seen from behind
+    else { box('#222', sx - 3, y - 30, 2, 2); box('#222', sx + 2, y - 30, 2, 2); }
+  }
+
+  function drawLabel(p, now) {
+    const [sx, sy] = iso(p.x, p.y);
+    const a = p.data;
+    write(SHORT[a.name] || a.name, sx, sy + 11, a.name === p.hover ? '#ffe08a' : '#fff');
+    const bubble = { 'Needs approval': ['approval!', '#ffc48a'], Error: ['!', '#f8b4b4'], Done: ['done ✓', '#b8f0c0'], Stopped: ['stopped', '#cfd3e6'], Working: ['.'.repeat(1 + Math.floor(now / 350) % 3), '#ffe08a'] }[a.status];
+    if (!bubble) return;
+    const w = Math.max(18, bubble[0].length * 7 + 8);
+    box('#111526', sx - w / 2 - 1, sy - 55, w + 2, 15);
+    box(bubble[1], sx - w / 2, sy - 54, w, 13);
+    box(bubble[1], sx - 2, sy - 41, 4, 3);
+    g.font = 'bold 10px monospace';
+    g.textAlign = 'center';
+    g.fillStyle = '#222';
+    g.fillText(bubble[0], sx, sy - 44);
+  }
+
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    const all = Object.values(people);
+    all.forEach((p) => move(p, dt, now));
+    if (!canvas.hidden) {
+      drawRoom();
+      const things = [[0.9, () => drawPlant(0.5, 0.5)], [14, () => drawPlant(13.4, 0.6)], [12, () => drawPlant(0.6, 11.4)]];
+      for (const p of all) {
+        things.push([p.desk[0] + p.desk[1] + 1, () => drawDesk(p, now)]);
+        things.push([p.x + p.y, () => drawPerson(p, now)]);
+      }
+      things.sort((a, b) => a[0] - b[0]).forEach(([, draw]) => draw());
+      all.forEach((p) => drawLabel(p, now));
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // Which employee is under the mouse (their character or their computer).
+  function pick(e) {
+    const r = canvas.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * canvas.width / r.width;
+    const my = (e.clientY - r.top) * canvas.height / r.height;
+    const hit = ([sx, sy]) => Math.abs(mx - sx) <= 14 && my >= sy - 40 && my <= sy + 12;
+    const front = Object.values(people).sort((a, b) => (b.x + b.y) - (a.x + a.y));
+    return front.find((p) => hit(iso(p.x, p.y))) || front.find((p) => hit(iso(p.desk[0] + 0.6, p.desk[1] + 0.25)));
+  }
+  canvas.onmousemove = (e) => {
+    const found = pick(e);
+    Object.values(people).forEach((p) => { p.hover = p === found ? p.data.name : ''; });
+    canvas.style.cursor = found ? 'pointer' : 'default';
+    canvas.title = found ? `${label(found.data.name)}: ${found.data.status}` : '';
+  };
+  canvas.onclick = (e) => {
+    const p = pick(e);
+    if (!p) return;
+    if (p.data.running) {
+      if (confirm(`Stop ${label(p.data.name)}?`)) post('/stop', { name: p.data.name });
+      return;
+    }
+    $('who').value = p.data.name;
+    $('form').scrollIntoView({ behavior: still ? 'auto' : 'smooth' });
+    $('task').focus({ preventScroll: true });
+  };
+
+  function view(room) {
+    canvas.hidden = !room;
+    $('office').hidden = room;
+    $('showRoom').className = room ? '' : 'plain';
+    $('showCards').className = room ? 'plain' : '';
+  }
+  $('showRoom').onclick = () => view(true);
+  $('showCards').onclick = () => view(false);
+  requestAnimationFrame(tick);
+
+  const events = new EventSource('/events');
+  events.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (!Object.keys(cards).length) build(data.agents);
+    update(data.agents);
+    seatPeople(data.agents);
+    showReports(data.reports);
+  };
+  events.onerror = () => { $('summary').textContent = 'Server not reachable. Run: node server.js'; };
+</script>
+</body>
+</html>
