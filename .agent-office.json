@@ -1,0 +1,19 @@
+{
+  "docker": false,
+  "logs": [],
+  "team": [
+    "frontend-developer",
+    "backend-developer",
+    "qa",
+    "researcher",
+    "product-manager",
+    "business-analyst",
+    "ui-ux-designer",
+    "cto",
+    "tech-lead",
+    "code-reviewer",
+    "devops-engineer",
+    "qa-head",
+    "research-head"
+  ]
+}
