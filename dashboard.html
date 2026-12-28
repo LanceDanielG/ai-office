@@ -253,10 +253,10 @@
   function move(p, dt, now) {
     const [dx, dy] = p.desk;
     const status = p.data.status;
-    if (status === 'Working') [p.tx, p.ty] = [dx + 0.35, dy + 1.15];
-    else if (status !== 'Idle' && status !== 'Done') [p.tx, p.ty] = [dx + 1.3, dy + 0.9];
+    if (status === 'Working') [p.tx, p.ty] = [dx + 0.65, dy + 1.05];
+    else if (status !== 'Idle' && status !== 'Done') [p.tx, p.ty] = [dx + 1.55, dy + 0.9];
     else if (p.tx === null || now > p.rest) {
-      [p.tx, p.ty] = still ? [dx + 1.3, dy + 0.9] : [dx + 0.6 + Math.random(), dy + 0.9 + Math.random() * 0.8];
+      [p.tx, p.ty] = still ? [dx + 1.55, dy + 0.9] : [dx + 1.3 + Math.random() * 0.5, dy + 0.8 + Math.random() * 0.9];
       p.rest = now + 3000 + Math.random() * 6000;
     }
     const gap = Math.hypot(p.tx - p.x, p.ty - p.y);
@@ -321,8 +321,23 @@
       box(i % 2 ? '#b8f0c0' : '#ffd166', sx - 26 + i * 7, sy - 37 - t * 30 - (i * 5) % 11, 3, 3);
   }
 
+  // Furniture from Kenney's Furniture Kit (CC0, kenney.nl). If a picture is missing,
+  // the simple drawn version is used instead.
+  const art = {};
+  for (const [key, file] of Object.entries({ desk: 'desk_SW', chair: 'chairDesk_NE', screen: 'computerScreen_SW', keys: 'computerKeyboard_SW', plant: 'pottedPlant_SE' })) {
+    art[key] = new Image();
+    art[key].src = `/assets/${file}.png`;
+  }
+  const ready = (key) => art[key].complete && art[key].naturalWidth > 0;
+  // Draws a picture centred on x with its lowest point at bottom.
+  function stamp(key, x, bottom, scale = 0.48) {
+    const w = art[key].naturalWidth * scale, h = art[key].naturalHeight * scale;
+    g.drawImage(art[key], Math.round(x - w / 2), Math.round(bottom - h), Math.round(w), Math.round(h));
+  }
+
   function drawPlant(x, y) {
     const [sx, sy] = iso(x, y);
+    if (ready('plant')) return stamp('plant', sx, sy, 0.55);
     box('#b5623c', sx - 6, sy - 10, 12, 10);
     box('#2f8f52', sx - 9, sy - 22, 18, 12);
     box('#43b26a', sx - 5, sy - 30, 10, 10);
@@ -330,6 +345,7 @@
 
   function drawDesk(p, now) {
     const [x, y] = p.desk;
+    if (['desk', 'screen', 'keys'].every(ready)) return drawKitDesk(p, now);
     const top = [iso(x, y), iso(x + 1.3, y), iso(x + 1.3, y + 0.7), iso(x, y + 0.7)].map(([a, b]) => [a, b - 16]);
     for (const [a, b] of [top[0], top[1], top[2], top[3]]) box('#4a3424', a - 1, b, 3, 16);
     poly('#c99a6b', top);
@@ -343,6 +359,24 @@
       box('#15613c', mx - 7, my - 33 + i * 4, 5 + ((i * 5 + Math.floor(now / 250)) % 9), 1);
   }
 
+  function drawKitDesk(p, now) {
+    const [x, y] = p.desk;
+    const [cx, cy] = iso(x + 0.65, y + 0.35);
+    stamp('desk', cx, cy + 20);
+    const [mx, my] = iso(x + 0.65, y + 0.2);
+    stamp('screen', mx, my - 13);
+    if (p.data.status === 'Working') {
+      const left = mx - 11.5, top = my - 41;                  // glowing screen face
+      poly('#7ef0b0', [[left + 2, top + 3], [left + 21, top + 14], [left + 21, top + 25], [left + 2, top + 14]]);
+      for (let i = 0; i < 3; i++) {
+        const w = 6 + ((i * 5 + Math.floor(now / 250)) % 9);
+        poly('#15613c', [[left + 4, top + 5 + i * 3], [left + 4 + w, top + 5 + i * 3 + w / 2], [left + 4 + w, top + 6 + i * 3 + w / 2], [left + 4, top + 6 + i * 3]]);
+      }
+    }
+    const [kx, ky] = iso(x + 0.65, y + 0.55);
+    stamp('keys', kx, ky - 14);
+  }
+
   function drawPerson(p, now) {
     const [sx, sy] = iso(p.x, p.y);
     const a = p.data;
@@ -352,7 +386,7 @@
     const shirt = SHIRT[a.department] || '#9aa3c7';
     box('#0004', sx - 9, sy - 2, 18, 4);
     if (atDesk) {
-      box('#2a2f48', sx - 9, sy - 10, 18, 10);                 // chair
+      if (!ready('chair')) box('#2a2f48', sx - 9, sy - 10, 18, 10);
     } else {
       box('#2b2f45', sx - 6, sy - 9 + (frame && p.walking ? -2 : 0), 4, 9); // legs
       box('#2b2f45', sx + 2, sy - 9 + (!frame && p.walking ? -2 : 0), 4, 9);
@@ -367,6 +401,7 @@
     box(hair, sx - 7, y - 37, 14, 6);
     if (atDesk) box(hair, sx - 6, y - 32, 12, 7);              // seen from behind
     else { box('#222', sx - 3, y - 30, 2, 2); box('#222', sx + 2, y - 30, 2, 2); }
+    if (atDesk && ready('chair')) stamp('chair', sx, sy + 11, 0.36);   // chair back, in front of the sitter
   }
 
   function drawLabel(p, now) {
@@ -397,6 +432,12 @@
       chosen.forEach(drawDiamond);
       const things = [[0.9, () => drawPlant(0.5, 0.5)], [14, () => drawPlant(13.4, 0.6)], [12, () => drawPlant(0.6, 11.4)]];
       for (const p of all) {
+        // an empty chair waits at the desk while its owner is away
+        const seated = p.data.status === 'Working' && !p.walking;
+        if (ready('chair') && !seated) {
+          const [hx, hy] = iso(p.desk[0] + 0.65, p.desk[1] + 1.05);
+          things.push([p.desk[0] + p.desk[1] + 1.7, () => stamp('chair', hx, hy + 11, 0.36)]);
+        }
         things.push([p.desk[0] + p.desk[1] + 1, () => drawDesk(p, now)]);
         things.push([p.x + p.y, () => drawPerson(p, now)]);
       }
