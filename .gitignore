@@ -1,1 +1,12 @@
 reports/
+assets/kenney-furniture/
+assets/synty/
+assets/mixamo/
+node_modules/
+*.fbx
+*.zip
+*.unitypackage
+.claude/settings.local.json
+*.glb
+*.gltf
+*.bin
