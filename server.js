@@ -11,8 +11,24 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAIN = 'main'; // the plain "claude" chat that passes work to the right person
 
+const THREE_DIR = path.join(OFFICE, 'node_modules', 'three');
+const SYNTY_DIR = path.join(OFFICE, 'assets', 'synty', 'source', 'SourceFiles');
+const MODEL_DIRS = {
+  props: path.join(SYNTY_DIR, 'FBX'),
+  characters: path.join(SYNTY_DIR, 'Characters'),
+  textures: path.join(SYNTY_DIR, 'Textures'),
+  mixamo: path.join(OFFICE, 'assets', 'mixamo'),
+};
+
 const agents = {};
 const clients = new Set();
+
+function sendFile(res, file, type) {
+  fs.readFile(file, (err, data) => {
+    res.writeHead(err ? 404 : 200, { 'Content-Type': type });
+    res.end(err ? '' : data);
+  });
+}
 
 function loadAgents() {
   agents[MAIN] = blank(MAIN, 'Takes your request and passes it to the right employee.', 'CEO desk');
@@ -154,11 +170,37 @@ http.createServer((req, res) => {
   if (!HOSTS.includes(req.headers.host) || (origin && !HOSTS.some((h) => origin === 'http://' + h))) {
     res.writeHead(403); return res.end('Forbidden');
   }
-  const url = new URL(req.url, 'http://localhost');
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); return res.end('Bad request'); }
 
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(path.join(OFFICE, 'dashboard.html')));
+  }
+  // Furniture pictures. Only plain file names from this one folder.
+  const picture = req.method === 'GET' && url.pathname.match(/^\/assets\/([A-Za-z0-9_]+\.png)$/);
+  if (picture) {
+    return fs.readFile(path.join(OFFICE, 'assets', 'furniture', picture[1]), (err, data) => {
+      res.writeHead(err ? 404 : 200, { 'Content-Type': 'image/png' });
+      res.end(err ? '' : data);
+    });
+  }
+  // 3D office test page and its files. Plain file names from a few fixed folders only.
+  if (req.method === 'GET' && url.pathname === '/office3d') {
+    return sendFile(res, path.join(OFFICE, 'office3d.html'), 'text/html; charset=utf-8');
+  }
+  if (req.method === 'GET' && url.pathname === '/office3d.js') {
+    return sendFile(res, path.join(OFFICE, 'office3d.js'), 'text/javascript');
+  }
+  const lib = req.method === 'GET' && url.pathname.match(/^\/vendor\/three\/(build|addons)\/((?:[a-z]+\/)?[A-Za-z0-9_.]+\.js)$/);
+  if (lib) return sendFile(res, path.join(THREE_DIR, lib[1] === 'build' ? 'build' : 'examples/jsm', lib[2]), 'text/javascript');
+  const model = req.method === 'GET' && url.pathname.match(/^\/office3d\/([a-z]+)\/([^/]+)$/);
+  if (model && Object.hasOwn(MODEL_DIRS, model[1])) {
+    let name = '';
+    try { name = decodeURIComponent(model[2]); } catch { /* bad escape: 404 below */ }
+    if (/^[A-Za-z0-9_ ()-]+\.(fbx|png)$/.test(name)) {
+      return sendFile(res, path.join(MODEL_DIRS[model[1]], name), name.endsWith('.png') ? 'image/png' : 'application/octet-stream');
+    }
   }
   if (req.method === 'GET' && url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
