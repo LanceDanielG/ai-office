@@ -5,7 +5,8 @@ A 3D office that shows what Claude Code agents are doing in this project.
 ## Where it came from
 - https://github.com/GENERAL009/Agent-Office, commit `0af7713` (version 1.6.0). MIT licence, see `LICENSE`.
 - Copied: `plugin/office`, `plugin/ui`, `plugin/ui-premium`, `plugin/premium`, `LICENSE`.
-- The Claude plugin is **not** installed. The UI bundles are unchanged.
+- The Claude plugin is **not** installed. The free UI bundle (`ui/`) is unchanged. The premium one (`ui-premium/`) is now built
+  from `premium-app/` (upstream source, same commit) with our desk layout added.
 
 ## What we changed and why
 | Change | Why |
@@ -44,6 +45,15 @@ Needs Blender 4.5 LTS (not 5.x). Models go to `~/.agent-office/premium/models` a
 
 ```sh
 node agent-office/premium/build.mjs <Synty pack zip or folder> --mixamo <clips folder> --blender <path to blender>
+```
+
+## Shared desk layout
+Desks are moved in the 2D office (the dashboard, `node server.js`, then **Arrange desks**) and saved to
+`office-layout.json`. The premium office reads it when its page loads. The 2D view takes the floor plan and seat
+rules from `ui-shared/shared.js`, built from the same source. After changing `premium-app/src`:
+
+```sh
+cd agent-office/premium-app && npm ci --ignore-scripts && npm run build
 ```
 
 ## No internet from the pages

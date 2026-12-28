@@ -11,24 +11,14 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAIN = 'main'; // the plain "claude" chat that passes work to the right person
 
-const THREE_DIR = path.join(OFFICE, 'node_modules', 'three');
-const SYNTY_DIR = path.join(OFFICE, 'assets', 'synty', 'source', 'SourceFiles');
-const MODEL_DIRS = {
-  props: path.join(SYNTY_DIR, 'FBX'),
-  characters: path.join(SYNTY_DIR, 'Characters'),
-  textures: path.join(SYNTY_DIR, 'Textures'),
-  mixamo: path.join(OFFICE, 'assets', 'mixamo'),
-};
+const floor = require('./agent-office/office/floor.cjs');
+
+const LAYOUT_FILE = path.join(OFFICE, 'office-layout.json'); // desk positions, shared with the 3D office
+const SHARED_JS = path.join(OFFICE, 'agent-office', 'ui-shared', 'shared.js');
+const PREMIUM_PORT = Number(process.env.AGENT_OFFICE_PORT) || 4777;
 
 const agents = {};
 const clients = new Set();
-
-function sendFile(res, file, type) {
-  fs.readFile(file, (err, data) => {
-    res.writeHead(err ? 404 : 200, { 'Content-Type': type });
-    res.end(err ? '' : data);
-  });
-}
 
 function loadAgents() {
   agents[MAIN] = blank(MAIN, 'Takes your request and passes it to the right employee.', 'CEO desk');
@@ -40,6 +30,30 @@ function loadAgents() {
     if (!/^[a-z0-9-]+$/.test(name) || name === MAIN) continue;
     agents[name] = blank(name, field('description'), field('department') || 'Other', field('model'));
   }
+}
+
+function team() {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(OFFICE, '.agent-office.json'), 'utf8')).team;
+    if (Array.isArray(list) && list.length) return list.map((r) => (typeof r === 'string' ? { id: r } : r));
+  } catch { /* no team file: use the agents */ }
+  return Object.keys(agents).filter((n) => n !== MAIN).map((id) => ({ id }));
+}
+
+// The 3D office is the premium office, which has its own server.
+function openPremium(res) {
+  const show = () => {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('The 3D office is not running. Start it with:\n\n  node agent-office/office/ctl.mjs start\n\nthen reload this page.');
+  };
+  const check = http.get({ host: '127.0.0.1', port: PREMIUM_PORT, path: '/health', timeout: 1500 }, (r) => {
+    r.resume();
+    if (r.statusCode !== 200) return show();
+    res.writeHead(302, { Location: `http://localhost:${PREMIUM_PORT}/premium/` });
+    res.end();
+  });
+  check.on('timeout', () => check.destroy());
+  check.on('error', show);
 }
 
 function blank(name, description, department, model = '') {
@@ -177,30 +191,16 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(path.join(OFFICE, 'dashboard.html')));
   }
-  // Furniture pictures. Only plain file names from this one folder.
-  const picture = req.method === 'GET' && url.pathname.match(/^\/assets\/([A-Za-z0-9_]+\.png)$/);
-  if (picture) {
-    return fs.readFile(path.join(OFFICE, 'assets', 'furniture', picture[1]), (err, data) => {
-      res.writeHead(err ? 404 : 200, { 'Content-Type': 'image/png' });
+  if (req.method === 'GET' && url.pathname === '/office3d') return openPremium(res);
+  if (req.method === 'GET' && url.pathname === '/shared.js') {
+    return fs.readFile(SHARED_JS, (err, data) => {
+      res.writeHead(err ? 404 : 200, { 'Content-Type': 'text/javascript; charset=utf-8' });
       res.end(err ? '' : data);
     });
   }
-  // 3D office test page and its files. Plain file names from a few fixed folders only.
-  if (req.method === 'GET' && url.pathname === '/office3d') {
-    return sendFile(res, path.join(OFFICE, 'office3d.html'), 'text/html; charset=utf-8');
-  }
-  if (req.method === 'GET' && url.pathname === '/office3d.js') {
-    return sendFile(res, path.join(OFFICE, 'office3d.js'), 'text/javascript');
-  }
-  const lib = req.method === 'GET' && url.pathname.match(/^\/vendor\/three\/(build|addons)\/((?:[a-z]+\/)?[A-Za-z0-9_.]+\.js)$/);
-  if (lib) return sendFile(res, path.join(THREE_DIR, lib[1] === 'build' ? 'build' : 'examples/jsm', lib[2]), 'text/javascript');
-  const model = req.method === 'GET' && url.pathname.match(/^\/office3d\/([a-z]+)\/([^/]+)$/);
-  if (model && Object.hasOwn(MODEL_DIRS, model[1])) {
-    let name = '';
-    try { name = decodeURIComponent(model[2]); } catch { /* bad escape: 404 below */ }
-    if (/^[A-Za-z0-9_ ()-]+\.(fbx|png)$/.test(name)) {
-      return sendFile(res, path.join(MODEL_DIRS[model[1]], name), name.endsWith('.png') ? 'image/png' : 'application/octet-stream');
-    }
+  if (req.method === 'GET' && url.pathname === '/layout') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ cubicles: floor.read(LAYOUT_FILE), team: team() }));
   }
   if (req.method === 'GET' && url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
@@ -214,7 +214,7 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end(fs.readFileSync(path.join(REPORTS_DIR, name)));
   }
-  if (req.method === 'POST' && ['/start', '/stop'].includes(url.pathname)) {
+  if (req.method === 'POST' && ['/start', '/stop', '/layout'].includes(url.pathname)) {
     if (req.headers['content-type'] !== 'application/json') { res.writeHead(415); return res.end(); }
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 100000) req.destroy(); });
@@ -222,7 +222,12 @@ http.createServer((req, res) => {
       let data;
       try { data = JSON.parse(body); } catch { res.writeHead(400); return res.end('Bad request'); }
       let problem = '';
-      if (url.pathname === '/start') problem = startAgent(String(data.name), String(data.task || ''), String(data.project || ''));
+      if (url.pathname === '/layout') {
+        const cubicles = floor.clean(data?.cubicles);
+        if (data?.cubicles === null) fs.rmSync(LAYOUT_FILE, { force: true });
+        else if (cubicles) fs.writeFileSync(LAYOUT_FILE, JSON.stringify({ cubicles }, null, 2) + '\n');
+        else problem = 'Those desk positions are not valid.';
+      } else if (url.pathname === '/start') problem = startAgent(String(data.name), String(data.task || ''), String(data.project || ''));
       else stopAgent(String(data.name));
       res.writeHead(problem ? 400 : 200);
       res.end(problem);

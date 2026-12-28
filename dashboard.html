@@ -52,7 +52,7 @@
   .tabs{display:flex;gap:8px;margin-top:16px}
   .tabs button{font:700 13px var(--mono)}
   .scroll{overflow-x:auto}
-  #room{display:block;width:100%;max-width:1020px;min-width:560px;margin:12px auto 0;border:2px solid var(--line);border-radius:8px;background:#141829;image-rendering:pixelated}
+  #room{display:block;width:100%;max-width:1200px;min-width:560px;margin:12px auto 0;border:2px solid var(--line);border-radius:8px;background:#141829;touch-action:none}
   [hidden]{display:none!important}
   @media (max-width:599px){body{padding:12px}}
   @media (prefers-reduced-motion: no-preference){button:active{transform:translateY(2px)}}
@@ -84,8 +84,15 @@
     <button type="button" id="showRoom" aria-pressed="true">Office</button>
     <button type="button" id="showCards" class="plain" aria-pressed="false">Cards</button>
   </div>
+  <div class="tabs" id="tools">
+    <button type="button" id="arrange" class="plain" aria-pressed="false">Arrange desks</button>
+    <button type="button" id="saveLayout" hidden>Save</button>
+    <button type="button" id="resetLayout" class="plain" hidden>Reset to original</button>
+    <a id="open3d" class="soft" href="/office3d">Open 3D office</a>
+    <span class="soft" id="layoutNote" role="status"></span>
+  </div>
   <div class="scroll">
-    <canvas id="room" width="680" height="460" role="img" aria-label="Pixel office showing each employee. The Cards view has the same information as text."></canvas>
+    <canvas id="room" width="1500" height="860" role="img" aria-label="The office seen from the front, with people walking around. The Cards view has the same information as text."></canvas>
   </div>
   <div id="office" hidden><p class="soft">Loading the team…</p></div>
 
@@ -203,279 +210,347 @@
     }
   };
 
-  // ---------- Pixel office ----------
+  // ---------- 2D office: the premium office's floor plan, seen from above ----------
+  const SHIRT = { 'Product': '#e8739b', 'Engineering': '#5b8cff', 'QA': '#49b879', 'Research': '#b985e8', 'CEO desk': '#f0b441' };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canvas = $('room');
   const g = canvas.getContext('2d');
-  const TW = 48, TH = 24, OX = 316, OY = 112, COLS = 14, ROWS = 12;
-  const DESKS = {
-    'Product': [[2,1],[5,1],[8,1]],
-    'Engineering': [[2,4],[5,4],[8,4],[2,7],[5,7],[8,7]],
-    'QA': [[11,1],[11,4]],
-    'Research': [[11,7],[11,10]],
-    'CEO desk': [[5,10]],
-  };
-  const SPARE = [[2,10],[8,10]];
-  const SHIRT = { 'Product': '#e8739b', 'Engineering': '#5b8cff', 'QA': '#49b879', 'Research': '#b985e8', 'CEO desk': '#f0b441' };
-  const SHORT = { main: 'main chat', 'product-manager': 'product', 'business-analyst': 'analyst', 'ui-ux-designer': 'designer', 'tech-lead': 'tech lead', 'frontend-developer': 'frontend', 'backend-developer': 'backend', 'code-reviewer': 'reviewer', 'devops-engineer': 'devops', 'qa-head': 'qa head', 'research-head': 'research' };
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const people = {};
+  const S = 30;      // pixels per metre
+  const TILT = 0.8;  // how much of the depth and height shows, like the 3D overview
+  const px = (x) => (x + 20) * S;
+  const pz = (z, h = 0) => ((z + 15) * TILT + 2 - h * TILT) * S; // h is the height above the floor
+  let office = null; // floor plan and seat rules, from /shared.js
+  let employees = [];
+  let desks = [];    // the 15 cubicle desks, as drawn now
+  let arranging = false, drag = null, unsaved = false;
+  const AGENT_DESK = { 6: 'research', 7: 'developer', 11: 'designer', 12: 'qa' }; // place in the desk list
 
-  const iso = (x, y) => [Math.round(OX + (x - y) * TW / 2), Math.round(OY + (x + y) * TH / 2)];
-  function poly(color, pts) {
+  function seatPeople(agents) { employees = agents; sendAgents(); }
+
+  // ---------- Drawing with height ----------
+  const quad = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h)); };
+  // A block standing on the floor: its front face and its top.
+  function block(x, z, w, d, h, top, front, lift = 0) {
+    quad(front, px(x), pz(z + d, lift + h), w * S, h * TILT * S);
+    quad(top, px(x), pz(z, lift + h), w * S, d * TILT * S);
+  }
+  function ball(color, x, z, h, r) {
     g.fillStyle = color;
     g.beginPath();
-    pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+    g.arc(px(x), pz(z, h), r * S, 0, 7);
     g.fill();
   }
-  const box = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), w, h); };
-  function write(text, x, y, color, size = 10) {
+  function write(text, x, z, color, size = 17, h = 0) {
     g.font = `bold ${size}px monospace`;
     g.textAlign = 'center';
-    g.fillStyle = '#0009';
-    g.fillText(text, x + 1, y + 1);
+    g.fillStyle = '#000c';
+    g.fillText(text, px(x) + 1.5, pz(z, h) + 1.5);
     g.fillStyle = color;
-    g.fillText(text, x, y);
+    g.fillText(text, px(x), pz(z, h));
   }
 
-  function seatPeople(agents) {
-    const used = {};
-    let spare = 0;
-    for (const a of agents) {
-      const n = used[a.department] = (used[a.department] ?? -1) + 1;
-      const desk = DESKS[a.department]?.[n] || SPARE[spare++ % SPARE.length];
-      const p = people[a.name] ||= { desk, x: desk[0] + 1.3, y: desk[1] + 0.9, tx: null, ty: null, rest: 0 };
-      if (!still && p.data?.status === 'Working' && a.status === 'Done') p.sparkle = performance.now();
-      p.data = a;
+  // Who is at each of the premium office's five seats, and what they are doing.
+  function seats() {
+    const out = {};
+    for (const a of employees) (out[office.seatFor(a.name)] ||= []).push(a);
+    return out;
+  }
+  const RANK = ['Needs approval', 'Error', 'Working', 'Stopped', 'Done', 'Idle'];
+  const busiest = (list) => [...list].sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
+
+  // ---------- People ----------
+  const agentsWalking = {}; // seat id -> walker
+  let staff = [];
+  const person = (at, more) => ({ x: at.x, z: at.z, path: [], goal: `${at.x},${at.z}`, ...more });
+  function goTo(p, spot) {
+    const key = `${spot.x},${spot.z}`;
+    if (p.goal === key) return;
+    p.goal = key;
+    p.path = office.findPath(p, spot);
+  }
+
+  // Where each agent should be: at the desk, or at the coffee bar once the work is done.
+  function sendAgents() {
+    if (!office) return;
+    const at = seats();
+    for (const id of ['manager', 'research', 'developer', 'designer', 'qa']) {
+      if (office.isVacant(id)) continue;
+      const desk = office.deskSeat(id);
+      const p = agentsWalking[id] ||= person(desk, { id, color: office.PROFILES[id].color });
+      p.agent = at[id]?.length ? busiest(at[id]) : null;
+      const done = p.agent?.status === 'Done';
+      p.seated = !done;
+      goTo(p, done ? office.COFFEE_SPOTS[['manager', 'research', 'developer', 'designer', 'qa'].indexOf(id) % office.COFFEE_SPOTS.length] : desk);
     }
   }
 
-  // Working people walk to their chair. Everyone else stands or strolls near their desk.
-  function move(p, dt, now) {
-    const [dx, dy] = p.desk;
-    const status = p.data.status;
-    if (status === 'Working') [p.tx, p.ty] = [dx + 0.65, dy + 1.05];
-    else if (status !== 'Idle' && status !== 'Done') [p.tx, p.ty] = [dx + 1.55, dy + 0.9];
-    else if (p.tx === null || now > p.rest) {
-      [p.tx, p.ty] = still ? [dx + 1.55, dy + 0.9] : [dx + 1.3 + Math.random() * 0.5, dy + 0.8 + Math.random() * 0.9];
-      p.rest = now + 3000 + Math.random() * 6000;
+  const SHIRTS = ['#8a90ad', '#a98274', '#6f9a8d', '#9c86b5', '#b59a62', '#6d87b8'];
+  function hireStaff() {
+    staff = office.STAFF.map((n, i) => n.kind === 'still'
+      ? person(n.at, { color: SHIRTS[i % SHIRTS.length], seated: n.mode !== 'stand', typing: n.mode === 'type' })
+      : person(n.stops[0].at, { color: SHIRTS[i % SHIRTS.length], stops: n.stops, stop: 0, wait: n.stops[0].wait }));
+  }
+
+  function step(p, dt) {
+    if (p.path.length) {
+      const next = p.path[0], dx = next.x - p.x, dz = next.z - p.z;
+      const gap = Math.hypot(dx, dz), stride = 1.5 * dt; // the 3D office walks at 1.5 m/s
+      if (gap <= stride) { p.x = next.x; p.z = next.z; p.path.shift(); }
+      else { p.x += dx / gap * stride; p.z += dz / gap * stride; }
+    } else if (p.stops && (p.wait -= dt) <= 0) {
+      p.stop = (p.stop + 1) % p.stops.length;
+      p.wait = p.stops[p.stop].wait;
+      goTo(p, p.stops[p.stop].at);
     }
-    const gap = Math.hypot(p.tx - p.x, p.ty - p.y);
-    const step = still ? gap : Math.min(gap, dt * (status === 'Working' ? 1.8 : 0.6));
-    p.walking = gap > 0.03;
-    if (gap) { p.x += (p.tx - p.x) / gap * step; p.y += (p.ty - p.y) / gap * step; }
-  }
-
-  function drawRoom() {
-    g.clearRect(0, 0, canvas.width, canvas.height);
-    for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++)
-      poly((x + y) % 2 ? '#8b6f55' : '#96795d', [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)]);
-    const up = ([x, y], h) => [x, y - h];
-    const wall = (color, a, b) => poly(color, [a, b, up(b, 90), up(a, 90)]);
-    wall('#56618f', iso(0, 0), iso(COLS, 0));
-    wall('#47507a', iso(0, 0), iso(0, ROWS));
-    const pane = (color, a, b, low, high) => poly(color, [up(a, low), up(b, low), up(b, high), up(a, high)]);
-    for (const x of [1.5, 9, 11.5]) pane('#a9d8f5', iso(x, 0), iso(x + 1.6, 0), 30, 70);
-    for (const y of [2, 6, 9.5]) pane('#8fc0e6', iso(0, y), iso(0, y + 1.6), 30, 70);
-    pane('#20263f', iso(4.3, 0), iso(7.9, 0), 22, 74);
-    pane('#f3f5fa', iso(4.4, 0), iso(7.8, 0), 26, 70);
-    const [bx, by] = iso(6.1, 0);
-    write('AI OFFICE', bx, by - 46, '#3a4478', 12);
-    Object.entries(SHIRT).forEach(([dept, color], i) => {
-      box(color, 14, 376 + i * 15, 9, 9);
-      g.font = 'bold 10px monospace';
-      g.textAlign = 'left';
-      g.fillStyle = '#eef0f8';
-      g.fillText(dept, 29, 384 + i * 15);
-    });
-  }
-
-  // The person under the mouse, and the one picked in the dropdown.
-  const marked = () => Object.values(people).filter((p) => p.hover || (picked && p.data.name === $('who').value));
-
-  function drawDiamond(p) {
-    const [sx, sy] = iso(p.x, p.y);
-    g.strokeStyle = '#ffd166';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(sx, sy - 10);
-    g.lineTo(sx + 20, sy);
-    g.lineTo(sx, sy + 10);
-    g.lineTo(sx - 20, sy);
-    g.closePath();
-    g.stroke();
-  }
-
-  function drawArrow(p, now) {
-    const [sx, sy] = iso(p.x, p.y);
-    const tip = sy - 58 - (still ? 0 : Math.floor(now / 400) % 2 * 2);
-    poly('#ffd166', [[sx - 5, tip - 8], [sx + 5, tip - 8], [sx, tip]]);
-  }
-
-  // Small squares that rise from the head when work is finished.
-  function drawSparkle(p, now) {
-    if (!p.sparkle) return;
-    const t = Math.max(0, now - p.sparkle) / 1500;
-    if (t >= 1) { p.sparkle = 0; return; }
-    const [sx, sy] = iso(p.x, p.y);
-    for (let i = 0; i < 8; i++)
-      box(i % 2 ? '#b8f0c0' : '#ffd166', sx - 26 + i * 7, sy - 37 - t * 30 - (i * 5) % 11, 3, 3);
-  }
-
-  // Furniture from Kenney's Furniture Kit (CC0, kenney.nl). If a picture is missing,
-  // the simple drawn version is used instead.
-  const art = {};
-  for (const [key, file] of Object.entries({ desk: 'desk_SW', chair: 'chairDesk_NE', screen: 'computerScreen_SW', keys: 'computerKeyboard_SW', plant: 'pottedPlant_SE' })) {
-    art[key] = new Image();
-    art[key].src = `/assets/${file}.png`;
-  }
-  const ready = (key) => art[key].complete && art[key].naturalWidth > 0;
-  // Draws a picture centred on x with its lowest point at bottom.
-  function stamp(key, x, bottom, scale = 0.48) {
-    const w = art[key].naturalWidth * scale, h = art[key].naturalHeight * scale;
-    g.drawImage(art[key], Math.round(x - w / 2), Math.round(bottom - h), Math.round(w), Math.round(h));
-  }
-
-  function drawPlant(x, y) {
-    const [sx, sy] = iso(x, y);
-    if (ready('plant')) return stamp('plant', sx, sy, 0.55);
-    box('#b5623c', sx - 6, sy - 10, 12, 10);
-    box('#2f8f52', sx - 9, sy - 22, 18, 12);
-    box('#43b26a', sx - 5, sy - 30, 10, 10);
-  }
-
-  function drawDesk(p, now) {
-    const [x, y] = p.desk;
-    if (['desk', 'screen', 'keys'].every(ready)) return drawKitDesk(p, now);
-    const top = [iso(x, y), iso(x + 1.3, y), iso(x + 1.3, y + 0.7), iso(x, y + 0.7)].map(([a, b]) => [a, b - 16]);
-    for (const [a, b] of [top[0], top[1], top[2], top[3]]) box('#4a3424', a - 1, b, 3, 16);
-    poly('#c99a6b', top);
-    poly('#9c7249', [top[3], top[2], [top[2][0], top[2][1] + 4], [top[3][0], top[3][1] + 4]]);
-    const [mx, my] = iso(x + 0.6, y + 0.25);
-    const on = p.data.status === 'Working';
-    box('#1b1f30', mx - 2, my - 20, 4, 5);
-    box('#1b1f30', mx - 11, my - 37, 22, 17);
-    box(on ? '#7ef0b0' : '#39415e', mx - 9, my - 35, 18, 13);
-    if (on) for (let i = 0; i < 3; i++)
-      box('#15613c', mx - 7, my - 33 + i * 4, 5 + ((i * 5 + Math.floor(now / 250)) % 9), 1);
-  }
-
-  function drawKitDesk(p, now) {
-    const [x, y] = p.desk;
-    const [cx, cy] = iso(x + 0.65, y + 0.35);
-    stamp('desk', cx, cy + 20);
-    const [mx, my] = iso(x + 0.65, y + 0.2);
-    stamp('screen', mx, my - 13);
-    if (p.data.status === 'Working') {
-      const left = mx - 11.5, top = my - 41;                  // glowing screen face
-      poly('#7ef0b0', [[left + 2, top + 3], [left + 21, top + 14], [left + 21, top + 25], [left + 2, top + 14]]);
-      for (let i = 0; i < 3; i++) {
-        const w = 6 + ((i * 5 + Math.floor(now / 250)) % 9);
-        poly('#15613c', [[left + 4, top + 5 + i * 3], [left + 4 + w, top + 5 + i * 3 + w / 2], [left + 4 + w, top + 6 + i * 3 + w / 2], [left + 4, top + 6 + i * 3]]);
-      }
-    }
-    const [kx, ky] = iso(x + 0.65, y + 0.55);
-    stamp('keys', kx, ky - 14);
   }
 
   function drawPerson(p, now) {
-    const [sx, sy] = iso(p.x, p.y);
-    const a = p.data;
-    const atDesk = a.status === 'Working' && !p.walking;
-    const frame = still ? 0 : Math.floor(now / (atDesk ? 160 : 220)) % 2;
-    const bob = p.walking && frame ? 2 : 0;
-    const shirt = SHIRT[a.department] || '#9aa3c7';
-    box('#0004', sx - 9, sy - 2, 18, 4);
-    if (atDesk) {
-      if (!ready('chair')) box('#2a2f48', sx - 9, sy - 10, 18, 10);
-    } else {
-      box('#2b2f45', sx - 6, sy - 9 + (frame && p.walking ? -2 : 0), 4, 9); // legs
-      box('#2b2f45', sx + 2, sy - 9 + (!frame && p.walking ? -2 : 0), 4, 9);
+    const walking = p.path.length > 0;
+    const sitting = p.seated && !walking;
+    const swing = still ? 0 : Math.sin(now / 110 + p.x * 3);
+    const hip = sitting ? 0.45 : 0.75;
+    const bob = walking ? Math.abs(swing) * 0.06 : 0;
+    ball('#0004', p.x, p.z, 0, 0.3);
+    for (const side of [-1, 1]) block(p.x + side * 0.12 - 0.08, p.z - 0.06, 0.16, 0.12, hip, '#2b2f45', '#232739', walking ? Math.max(0, swing * side) * 0.18 : 0);
+    block(p.x - 0.24, p.z - 0.12, 0.48, 0.24, 0.6, p.color, p.color, hip + bob);
+    const typing = sitting && (p.agent ? p.agent.status === 'Working' : p.typing);
+    for (const side of [-1, 1]) {
+      const move = typing ? Math.max(0, Math.sin(now / 90 + side + p.z)) * 0.1 : walking ? swing * side * 0.08 : 0;
+      block(p.x + side * 0.31 - 0.06, p.z - 0.06, 0.12, 0.12, 0.4, '#f1c39b', '#e0b08a', hip + 0.14 + bob + move);
     }
-    const y = sy - bob;
-    box(shirt, sx - 7, y - 23, 14, 15);                        // body
-    const hands = atDesk && frame ? 3 : 0;
-    box('#f1c39b', sx - 10, y - 19 - hands, 3, 8);             // arms
-    box('#f1c39b', sx + 7, y - 22 + hands, 3, 8);
-    box('#f1c39b', sx - 6, y - 34, 12, 11);                    // head
-    const hair = ['#3b2a20', '#1d1d26', '#a5672f', '#d9b15b'][[...a.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 4];
-    box(hair, sx - 7, y - 37, 14, 6);
-    if (atDesk) box(hair, sx - 6, y - 32, 12, 7);              // seen from behind
-    else { box('#222', sx - 3, y - 30, 2, 2); box('#222', sx + 2, y - 30, 2, 2); }
-    if (atDesk && ready('chair')) stamp('chair', sx, sy + 11, 0.36);   // chair back, in front of the sitter
+    ball('#f1c39b', p.x, p.z, hip + 0.85 + bob, 0.2);
+    ball('#3b2a20', p.x, p.z - 0.05, hip + 0.95 + bob, 0.17);
   }
 
-  function drawLabel(p, now) {
-    const [sx, sy] = iso(p.x, p.y);
-    const a = p.data;
-    write(SHORT[a.name] || a.name, sx, sy + 11, a.name === p.hover ? '#ffe08a' : '#fff');
-    const bubble = { 'Needs approval': ['approval!', '#ffc48a'], Error: ['!', '#f8b4b4'], Done: ['done ✓', '#b8f0c0'], Stopped: ['stopped', '#cfd3e6'], Working: ['.'.repeat(1 + Math.floor(now / 350) % 3), '#ffe08a'] }[a.status];
-    if (!bubble) return;
-    const w = Math.max(18, bubble[0].length * 7 + 8);
-    box('#111526', sx - w / 2 - 1, sy - 55, w + 2, 15);
-    box(bubble[1], sx - w / 2, sy - 54, w, 13);
-    box(bubble[1], sx - 2, sy - 41, 4, 3);
-    g.font = 'bold 10px monospace';
-    g.textAlign = 'center';
-    g.fillStyle = '#222';
-    g.fillText(bubble[0], sx, sy - 44);
+  // Name, status and work marker above an agent.
+  function drawName(p, now) {
+    const height = (p.seated && !p.path.length ? 1.55 : 1.85) + 0.15;
+    write(office.PROFILES[p.id].name, p.x, p.z, '#fff', 18, height);
+    const a = p.agent;
+    if (!a || a.status === 'Idle') return;
+    const color = { 'Needs approval': '#ffc48a', Error: '#f8b4b4', Done: '#b8f0c0', Working: '#ffe08a' }[a.status] || '#cfd3e6';
+    const dots = a.status === 'Working' ? ' ' + '.'.repeat(1 + Math.floor(now / 350) % 3) : '';
+    write(`${a.status}${dots}`, p.x, p.z, color, 14, height + 0.55);
   }
 
+  // ---------- The room ----------
+  let fixed = [];
+  function findFixed() {
+    const near = (a, b) => Math.abs(a - b) < 0.01;
+    const cubicle = (b) => office.CUBICLE_DESKS.some((d) => b.minX >= d.x - 1.05 && b.maxX <= d.x + 1.05 && b.minZ >= d.z - 0.55 && b.maxZ <= d.z + 0.55);
+    const wall = (b) => office.WALLS.some(({ box: w }) => near(w.minX, b.minX) && near(w.minZ, b.minZ) && near(w.maxX, b.maxX) && near(w.maxZ, b.maxZ));
+    fixed = office.OBSTACLES.filter((b) => !cubicle(b) && !wall(b));
+  }
+
+  const FLOORS = { Wood: '#8b6f55', Carpet: '#7a4038', Panel: '#3d4a52', Tiles: '#8d949c' };
+  const OFFICE_CARPET = { server: '#3d4a52', security: '#3b4058', studio: '#4b4f6b' };
+  const inside = (b, at) => at.x > b.minX - 0.1 && at.x < b.maxX + 0.1 && at.z > b.minZ - 0.1 && at.z < b.maxZ + 0.1;
+
+  // How a piece of furniture looks, by what stands at that spot.
+  function furniture(b) {
+    const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
+    const solid = (h, top, front) => () => block(b.minX, b.minZ, w, d, h, top, front);
+    if (office.PLANTS.some(([x, z]) => inside(b, { x, z }))) return () => {
+      const x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2;
+      block(x - 0.18, z - 0.14, 0.36, 0.28, 0.35, '#c0704a', '#9a5236');
+      ball('#2f8f52', x, z, 0.7, 0.34);
+      ball('#43b26a', x - 0.08, z, 0.95, 0.22);
+    };
+    if (office.POOL_TABLES.some((t) => inside(b, t))) return () => {
+      block(b.minX, b.minZ, w, d, 0.8, '#7a4a26', '#5c371c');
+      block(b.minX + 0.12, b.minZ + 0.12, w - 0.24, d - 0.24, 0.02, '#1f8a5b', '#1f8a5b', 0.8);
+    };
+    if (inside(b, office.TABLE_TENNIS)) return () => {
+      block(b.minX, b.minZ, w, d, 0.76, '#2f6fb0', '#24578a');
+      block(b.minX + w / 2 - 0.03, b.minZ, 0.06, d, 0.16, '#fff', '#dcdcdc', 0.76);
+    };
+    if (inside(b, office.SOFA) || office.BEANBAGS.some(([x, z]) => inside(b, { x, z }))) return solid(0.55, '#c2604a', '#9a4634');
+    if (inside(b, office.MEETING_TABLE) || inside(b, office.KITCHEN_ISLAND)) return solid(0.8, '#c99a6b', '#8d6844');
+    return solid(Math.min(w, d) > 0.9 ? 0.75 : 1.1, '#6c7189', '#4b5066');
+  }
+
+  // A cubicle desk, or a plain console without partitions.
+  function deskParts(d, { walls = true, mark = '' } = {}) {
+    const parts = [];
+    const put = (z, draw) => parts.push([z, draw]);
+    if (walls) {
+      const wall = mark || '#2f6b66';
+      put(d.z - 0.5, () => block(d.x - 1, d.z - 0.52, 2, 0.08, 1.15, '#d9d2c0', wall));
+      for (const side of [-1, 1]) put(d.z + 0.1, () => block(d.x + side - 0.04, d.z - 0.5, 0.08, 1, 1.15, '#d9d2c0', wall));
+    }
+    put(d.z + 0.12, () => {
+      for (const side of [-0.88, 0.8]) block(d.x + side, d.z + 0.3, 0.08, 0.08, 0.68, '#4a3424', '#4a3424');
+      block(d.x - 0.96, d.z - 0.45, 1.92, 0.89, 0.07, '#d9ab78', '#9c7249', 0.68);
+      block(d.x - 0.36, d.z - 0.3, 0.72, 0.06, 0.42, '#1b1f30', '#1b1f30', 0.82);
+      block(d.x - 0.3, d.z - 0.24, 0.6, 0.01, 0.3, '#39415e', '#6fb7e8', 0.88);
+      block(d.x - 0.3, d.z + 0.05, 0.6, 0.18, 0.03, '#2b2f45', '#1b1f30', 0.75);
+    });
+    return parts;
+  }
+
+  // Walls are cut low so the rooms stay visible, as in the 3D overview.
+  function wallPart(b) {
+    const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
+    return [b.maxZ - 0.05, () => block(b.minX, b.minZ, w, d, 1.0, '#e8e4d8', '#b9b2a2')];
+  }
+
+  let floorPicture = null;
+  function paintFloor() {
+    floorPicture = document.createElement('canvas');
+    floorPicture.width = canvas.width;
+    floorPicture.height = canvas.height;
+    const f = floorPicture.getContext('2d');
+    for (const r of office.ROOMS) {
+      f.fillStyle = OFFICE_CARPET[r.id] || FLOORS[r.floor.split('_')[1]] || '#55586e';
+      f.fillRect(px(r.minX), pz(r.minZ), (r.maxX - r.minX) * S, (r.maxZ - r.minZ) * TILT * S);
+      f.strokeStyle = '#0002';
+      for (let x = r.minX + 1.25; x < r.maxX; x += 1.25) { f.beginPath(); f.moveTo(px(x), pz(r.minZ)); f.lineTo(px(x), pz(r.maxZ)); f.stroke(); }
+    }
+  }
+
+  let scenery = []; // [depth, draw] pairs that only change when a desk moves
+  function buildScenery() {
+    scenery = [...office.WALLS.map(({ box }) => wallPart(box)), ...fixed.map((b) => [b.maxZ, furniture(b)])];
+    desks.forEach((d, i) => scenery.push(...deskParts(d, { mark: drag?.i === i && !fits(i) ? '#ff5c5c' : arranging ? '#ffd166' : '' })));
+    for (const d of office.SOC_DESKS) scenery.push(...deskParts(d, { walls: false }));
+    scenery.push(...deskParts(office.DESKS.manager, { walls: false }));
+  }
+
+  function draw() {
+    if (!office || canvas.hidden) return;
+    const now = performance.now();
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(floorPicture, 0, 0);
+    const agents = Object.values(agentsWalking);
+    const things = [...scenery, ...[...staff, ...agents].map((p) => [p.z, () => drawPerson(p, now)])];
+    things.sort((a, b) => a[0] - b[0]).forEach(([, paint]) => paint());
+    for (const r of office.ROOMS) if (r.id !== 'wc-men' && r.id !== 'wc-women') write(r.name.toUpperCase(), (r.minX + r.maxX) / 2, r.id === 'corridor' ? -3.4 : r.minZ + 1.1, '#e4e6f2', 15);
+    agents.forEach((p) => drawName(p, now));
+  }
+
+  // About 20 pictures a second keeps walking smooth without working the machine hard.
   let last = performance.now();
   function tick(now) {
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    const all = Object.values(people);
-    all.forEach((p) => move(p, dt, now));
-    if (!canvas.hidden) {
-      drawRoom();
-      const chosen = marked();
-      chosen.forEach(drawDiamond);
-      const things = [[0.9, () => drawPlant(0.5, 0.5)], [14, () => drawPlant(13.4, 0.6)], [12, () => drawPlant(0.6, 11.4)]];
-      for (const p of all) {
-        // an empty chair waits at the desk while its owner is away
-        const seated = p.data.status === 'Working' && !p.walking;
-        if (ready('chair') && !seated) {
-          const [hx, hy] = iso(p.desk[0] + 0.65, p.desk[1] + 1.05);
-          things.push([p.desk[0] + p.desk[1] + 1.7, () => stamp('chair', hx, hy + 11, 0.36)]);
-        }
-        things.push([p.desk[0] + p.desk[1] + 1, () => drawDesk(p, now)]);
-        things.push([p.x + p.y, () => drawPerson(p, now)]);
-      }
-      things.sort((a, b) => a[0] - b[0]).forEach(([, draw]) => draw());
-      all.forEach((p) => drawLabel(p, now));
-      chosen.forEach((p) => drawArrow(p, now));
-      all.forEach((p) => drawSparkle(p, now));
-    }
     requestAnimationFrame(tick);
+    const dt = (now - last) / 1000;
+    if (!office || canvas.hidden || dt < (still ? 0.5 : 0.048)) return;
+    last = now;
+    for (const p of [...Object.values(agentsWalking), ...staff]) {
+      if (still) { if (p.path.length) Object.assign(p, p.path.pop(), { path: [] }); }
+      else step(p, Math.min(dt, 0.1));
+    }
+    draw();
+  }
+  requestAnimationFrame(tick);
+
+  // ---------- Arranging desks ----------
+  // Inside the workspace, clear of other desks and furniture.
+  function fits(i) {
+    const d = desks[i];
+    if (d.x < 3.5 || d.x > 19 || d.z < -1.5 || d.z > 13.75) return false;
+    if (desks.some((o, j) => j !== i && Math.abs(o.x - d.x) < 2 && Math.abs(o.z - d.z) < 1.8)) return false;
+    return !fixed.some((b) => d.x + 1 > b.minX && d.x - 1 < b.maxX && d.z + 1.2 > b.minZ && d.z - 0.5 < b.maxZ);
   }
 
-  // Which employee is under the mouse (their character or their computer).
-  function pick(e) {
+  const point = (e) => {
     const r = canvas.getBoundingClientRect();
-    const mx = (e.clientX - r.left) * canvas.width / r.width;
-    const my = (e.clientY - r.top) * canvas.height / r.height;
-    const hit = ([sx, sy]) => Math.abs(mx - sx) <= 14 && my >= sy - 40 && my <= sy + 12;
-    const front = Object.values(people).sort((a, b) => (b.x + b.y) - (a.x + a.y));
-    return front.find((p) => hit(iso(p.x, p.y))) || front.find((p) => hit(iso(p.desk[0] + 0.6, p.desk[1] + 0.25)));
-  }
-  canvas.onmousemove = (e) => {
-    const found = pick(e);
-    Object.values(people).forEach((p) => { p.hover = p === found ? p.data.name : ''; });
-    canvas.style.cursor = found ? 'pointer' : 'default';
-    canvas.title = found ? `${label(found.data.name)}: ${found.data.status}` : '';
+    const sx = (e.clientX - r.left) * canvas.width / r.width, sy = (e.clientY - r.top) * canvas.height / r.height;
+    return { x: sx / S - 20, z: (sy / S - 2 + 0.6 * TILT) / TILT - 15 }; // about desk height
   };
-  canvas.onmouseleave = () => Object.values(people).forEach((p) => { p.hover = ''; });
-  canvas.onclick = (e) => {
-    const p = pick(e);
-    if (!p) return;
-    if (p.data.running) {
-      if (confirm(`Stop ${label(p.data.name)}?`)) post('/stop', { name: p.data.name });
+  const deskAt = (p) => desks.findIndex((d) => Math.abs(p.x - d.x) <= 1 && p.z >= d.z - 0.5 && p.z <= d.z + 1.2);
+
+  canvas.onpointerdown = (e) => {
+    if (!office) return;
+    const p = point(e);
+    if (arranging) {
+      const i = deskAt(p);
+      if (i < 0) return;
+      drag = { i, dx: desks[i].x - p.x, dz: desks[i].z - p.z, from: { ...desks[i] } };
+      canvas.setPointerCapture(e.pointerId);
       return;
     }
-    choose(p.data.name);
+    // Clicking a seat picks its employee for a new task.
+    const boss = office.DESKS.manager;
+    const i = deskAt(p);
+    const seat = i >= 0 ? AGENT_DESK[i] : Math.hypot(p.x - boss.x, p.z - boss.z) < 1.2 ? 'manager' : '';
+    const list = seat && seats()[seat];
+    if (!list) return;
+    const a = busiest(list);
+    if (a.running) {
+      if (confirm(`Stop ${label(a.name)}?`)) post('/stop', { name: a.name });
+      return;
+    }
+    choose(a.name);
     $('form').scrollIntoView({ behavior: still ? 'auto' : 'smooth' });
     $('task').focus({ preventScroll: true });
   };
+  canvas.onpointermove = (e) => {
+    if (!drag) {
+      canvas.style.cursor = arranging && office && deskAt(point(e)) >= 0 ? 'grab' : 'default';
+      return;
+    }
+    const p = point(e), snap = (v) => Math.round(v * 4) / 4;
+    desks[drag.i] = { x: snap(p.x + drag.dx), z: snap(p.z + drag.dz) };
+    buildScenery();
+    draw();
+  };
+  const drop = () => {
+    if (!drag) return;
+    const { i, from } = drag;
+    if (!fits(i)) { desks[i] = from; $('layoutNote').textContent = 'No room for a desk there.'; }
+    else if (desks[i].x !== from.x || desks[i].z !== from.z) { unsaved = true; $('layoutNote').textContent = 'Not saved yet.'; }
+    drag = null;
+    buildScenery();
+    draw();
+  };
+  canvas.onpointerup = drop;
+  canvas.onpointercancel = drop;
+
+  $('arrange').onclick = () => {
+    arranging = !arranging;
+    $('arrange').textContent = arranging ? 'Done arranging' : 'Arrange desks';
+    $('arrange').setAttribute('aria-pressed', arranging);
+    $('saveLayout').hidden = $('resetLayout').hidden = !arranging;
+    buildScenery();
+    draw();
+  };
+  async function store(cubicles, message) {
+    try {
+      const res = await post('/layout', { cubicles });
+      if (!res.ok) throw new Error(await res.text());
+      unsaved = false;
+      sessionStorage.setItem('layoutNote', message);
+      location.reload();
+    } catch (err) {
+      $('layoutNote').textContent = 'Could not save: ' + err.message;
+    }
+  }
+  $('saveLayout').onclick = () => store(desks, 'Saved. Reload the 3D office to see it.');
+  $('resetLayout').onclick = async () => {
+    if (!confirm('Put every desk back where it was originally?')) return;
+    await store(null, 'Reset. Reload the 3D office to see it.');
+  };
+  addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
+
+  (async () => {
+    try {
+      const saved = await (await fetch('/layout')).json();
+      window.__OFFICE_LAYOUT__ = saved; // read by the floor plan as it loads
+      office = await import('/shared.js');
+      office.applyTeam(saved.team);
+      desks = office.CUBICLE_DESKS.map((d) => ({ ...d }));
+      findFixed();
+      paintFloor();
+      buildScenery();
+      hireStaff();
+      sendAgents();
+      $('layoutNote').textContent = sessionStorage.getItem('layoutNote') || '';
+      sessionStorage.removeItem('layoutNote');
+      draw();
+    } catch {
+      $('layoutNote').textContent = 'Could not load the floor plan. The Cards view still works.';
+    }
+  })();
 
   function view(room) {
     canvas.hidden = !room;
@@ -484,10 +559,11 @@
     $('showCards').className = room ? 'plain' : '';
     $('showRoom').setAttribute('aria-pressed', room);
     $('showCards').setAttribute('aria-pressed', !room);
+    $('tools').hidden = !room;
+    draw();
   }
   $('showRoom').onclick = () => view(true);
   $('showCards').onclick = () => view(false);
-  requestAnimationFrame(tick);
 
   const events = new EventSource('/events');
   events.onmessage = (e) => {
