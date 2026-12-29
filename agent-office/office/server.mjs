@@ -6,6 +6,7 @@
 //  - GET  /premium/    premium ofis (ui-premium/), /models/ — foydalanuvchining o'z kompyuterida qurilgan modellar
 //  - GET  /health     holat
 // Qo'shimcha: Docker konteynerlari va log fayllarini kuzatadi.
+import floor from './floor.cjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,6 +106,12 @@ function serveStatic(req, res) {
     const real = inside(root, file) && fileIn(root, file);
     if (!real) { res.writeHead(404).end(); return; }
     sendFile(res, real);
+    return;
+  }
+  // desk positions saved from the 2D office, read by the premium page before it starts
+  if (url === '/layout.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(`window.__OFFICE_LAYOUT__ = ${JSON.stringify({ cubicles: floor.read(path.join(project, 'office-layout.json')) })};`);
     return;
   }
   if (url === '/premium' || url.startsWith('/premium/')) {
