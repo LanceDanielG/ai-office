@@ -66,6 +66,8 @@ process.stdin.on('end', async () => {
       is_interrupt: typeof e.is_interrupt === 'boolean' ? e.is_interrupt : undefined,
       stderr: e.tool_name === 'Bash' ? bashTrouble(e.tool_response) : undefined,
       cwd: trim(e.cwd, 500),
+      // set by the dashboard for the sessions it starts, so it does not count them twice
+      source: process.env.AGENT_OFFICE_DASHBOARD ? 'dashboard' : undefined,
       // a background sub-agent (Task/Agent tool) returns at once; it really ends later with SubagentStop
       async: hook === 'PostToolUse' && e.tool_response && typeof e.tool_response === 'object'
         && (e.tool_response.isAsync === true || e.tool_response.status === 'async_launched') ? true : undefined,
