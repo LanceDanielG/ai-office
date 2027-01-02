@@ -2,7 +2,7 @@
 // It only talks to the app through OfficeEvents, exactly like a real adapter would.
 import type { AdapterContext, AgentDataAdapter } from '../adapter';
 import type { Agent, AgentId, AgentStatus, Lang, LogKind, Project, Task } from '../types';
-import { AGENT_IDS, uid } from '../types';
+import { BASE_IDS, uid } from '../types';
 import { planProject, BUGS, type PlannedTask } from './planner';
 import { LINES, pick } from './lines';
 import { replyTo } from './dialogue';
@@ -153,7 +153,7 @@ export class SimulationAdapter implements AgentDataAdapter {
     p.status = 'meeting';
     this.emitProject();
     const seats: Record<AgentId, number> = { manager: 0, research: 1, designer: 2, developer: 3, qa: 4 };
-    const attendees = AGENT_IDS.filter((id) => !this.paused.has(id));
+    const attendees = BASE_IDS.filter((id) => !this.paused.has(id));
     for (const id of attendees) {
       this.lockedUntil[id] = Infinity;
       this.go(id, 'meeting', { seat: seats[id] });
@@ -184,7 +184,7 @@ export class SimulationAdapter implements AgentDataAdapter {
         this.at(end, () => {
           p.status = 'running';
           this.emitProject();
-          for (const id of AGENT_IDS) if (!this.paused.has(id)) { this.go(id, 'desk'); this.idleSince[id] = this.now; }
+          for (const id of BASE_IDS) if (!this.paused.has(id)) { this.go(id, 'desk'); this.idleSince[id] = this.now; }
           this.nextManagerRound = this.now + 14;
         });
       },
@@ -257,7 +257,7 @@ export class SimulationAdapter implements AgentDataAdapter {
       }
     }
 
-    for (const id of AGENT_IDS) this.stepAgent(id, dt);
+    for (const id of BASE_IDS) this.stepAgent(id, dt);
     if (this.project?.status === 'running') this.stepManager();
     this.updateProject();
   }
@@ -377,7 +377,7 @@ export class SimulationAdapter implements AgentDataAdapter {
     const a = this.agent(id);
     if (a.currentTaskId) return; // busy with the final review
     this.nextManagerRound = this.now + 16 + Math.random() * 8;
-    const working = AGENT_IDS.filter((x) => {
+    const working = BASE_IDS.filter((x) => {
       const t = this.tasks.get(this.agent(x).currentTaskId ?? '');
       return x !== 'manager' && this.agent(x).status === 'working' && this.agent(x).place === 'desk' && !this.paused.has(x) && !!t && t.progress < 70;
     });
@@ -420,7 +420,7 @@ export class SimulationAdapter implements AgentDataAdapter {
       p.completedAt = Date.now();
       this.emitProject();
       this.say('manager', this.L.done(p.title, list.length));
-      for (const id of AGENT_IDS) {
+      for (const id of BASE_IDS) {
         if (this.paused.has(id)) continue;
         this.setStatus(id, 'completed');
         this.log(id, 'result', `Project completed: ${p.title}`);

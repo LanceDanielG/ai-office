@@ -1,8 +1,16 @@
 // Domain model shared by the store, the adapters and the 3D world.
 // Nothing here knows about React or Three.js.
 
-export type AgentId = 'manager' | 'research' | 'developer' | 'designer' | 'qa';
-export const AGENT_IDS: AgentId[] = ['manager', 'research', 'developer', 'designer', 'qa'];
+/** The kinds of work a seat can be dressed for (desk screen, desk clutter, demo lines). */
+export type SeatKind = 'manager' | 'research' | 'developer' | 'designer' | 'qa';
+/** A seat: one of the five named ones, or 'seat1'…'seat9' for a bigger team. */
+export type AgentId = string;
+export const BASE_IDS: AgentId[] = ['manager', 'research', 'developer', 'designer', 'qa'];
+export const EXTRA_IDS: AgentId[] = Array.from({ length: 9 }, (_, i) => `seat${i + 1}`);
+/** Every seat: the manager and up to 13 team members. Seats nobody holds stay empty. */
+export const AGENT_IDS: AgentId[] = [...BASE_IDS, ...EXTRA_IDS];
+/** What each seat is dressed as; the team sets it for the extra seats. */
+export const SEAT_KIND: Record<AgentId, SeatKind> = Object.fromEntries(AGENT_IDS.map((id) => [id, BASE_IDS.includes(id) ? id as SeatKind : 'developer']));
 
 export type AgentStatus = 'idle' | 'thinking' | 'working' | 'completed' | 'error' | 'paused';
 

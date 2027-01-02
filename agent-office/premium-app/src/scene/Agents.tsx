@@ -19,7 +19,12 @@ function spotFor(a: Agent): { spot: Spot; seated: boolean } {
   switch (a.place) {
     case 'meeting': return { spot: MEETING_SEATS[a.seat ?? 0], seated: true };
     case 'whiteboard': return { spot: WHITEBOARD_SPOT, seated: false };
-    case 'coffee': return { spot: COFFEE_SPOTS[AGENT_IDS.indexOf(a.id) % COFFEE_SPOTS.length], seated: false };
+    case 'coffee': {
+      // four places at the bar; later arrivals stand a step further out
+      const i = AGENT_IDS.indexOf(a.id);
+      const at = COFFEE_SPOTS[i % COFFEE_SPOTS.length];
+      return { spot: { ...at, x: at.x + Math.floor(i / COFFEE_SPOTS.length) * 0.6 }, seated: false };
+    }
     case 'security': return { spot: SOC_SPOTS[AGENT_IDS.indexOf(a.id) % SOC_SPOTS.length], seated: false };
     case 'visit': return { spot: visitSpot(a.visiting ?? 'developer'), seated: false };
     default: return { spot: deskSeat(a.id), seated: true };

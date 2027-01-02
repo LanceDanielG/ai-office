@@ -114,7 +114,9 @@ const DESKS = {
   developer: CUBICLE_DESKS[7],
   designer: CUBICLE_DESKS[11],
   qa: CUBICLE_DESKS[12],
-  manager: { x: -6.25, z: -11.2 }
+  manager: { x: -6.25, z: -11.2 },
+  // the rest of a bigger team; the last two cubicles stay with the background staff
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5, 8, 9, 10].map((desk, i) => [`seat${i + 1}`, CUBICLE_DESKS[desk]]))
 };
 const isAgentDesk = (x, z) => Object.values(DESKS).some((d) => d.x === x && d.z === z);
 const STAFF_DESKS = CUBICLE_DESKS.filter((d) => !isAgentDesk(d.x, d.z));
@@ -324,6 +326,10 @@ const SOFA_SEATS = [{ x: -5.6, z: 13.25, rot: Math.PI }];
   ...SOFA_SEATS.map((s, i) => ({ id: `sofa-${i}`, kind: "seat", x: s.x, z: s.z - 0.6, label: "Sit on the sofa", seat: s })),
   { id: "soc-seat", kind: "seat", x: SOC_FREE_SEAT.x, z: SOC_FREE_SEAT.z + 0.6, label: "Sit at the free security console", seat: SOC_FREE_SEAT }
 ];
+const BASE_IDS = ["manager", "research", "developer", "designer", "qa"];
+const EXTRA_IDS = Array.from({ length: 9 }, (_, i) => `seat${i + 1}`);
+const AGENT_IDS = [...BASE_IDS, ...EXTRA_IDS];
+const SEAT_KIND = Object.fromEntries(AGENT_IDS.map((id) => [id, BASE_IDS.includes(id) ? id : "developer"]));
 const PROFILES = {
   manager: {
     id: "manager",
@@ -368,6 +374,7 @@ const PROFILES = {
     return false;
   }
 })();
+for (const id of EXTRA_IDS) PROFILES[id] = { id, name: "New hire", role: "Agent", color: "#8b93a7", bio: "" };
 const hash = (s) => [...s].reduce((h, c) => h * 31 + c.charCodeAt(0) >>> 0, 7);
 const FIXED = {
   manager: ["Michael", "m"],
@@ -393,12 +400,13 @@ const POOL = [
   ["Caleb", "m"],
   ["Nora", "f"]
 ];
+const RESERVE = [["Ivy", "f"], ["Leo", "m"], ["Ella", "f"], ["Max", "m"], ["Ruby", "f"], ["Theo", "m"]];
 function person(roleId) {
   const key = roleId.toLowerCase();
   if (FIXED[key]) return FIXED[key];
   return POOL[hash(key) % POOL.length];
 }
-const SPECIAL = { devops: "DevOps", ios: "iOS", ml: "ML", ai: "AI", qa: "QA", ui: "UI", ux: "UX", sre: "SRE", api: "API" };
+const SPECIAL = { devops: "DevOps", ios: "iOS", ml: "ML", ai: "AI", qa: "QA", ui: "UI", ux: "UX", cto: "CTO", sre: "SRE", api: "API" };
 const prettyRole = (id) => id.split(/[-_ ]/).map((w) => SPECIAL[w.toLowerCase()] ?? w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 const KIND_COLOR = {
   backend: "#3b82f6",
@@ -417,8 +425,10 @@ const PREFER = [
   [/research|explore|doc|data|ml|ai|analy|writer/i, "research"],
   [/.*/, "developer"]
 ];
-const SEATS = ["developer", "designer", "qa", "research"];
+const SEATS = ["developer", "designer", "qa", "research", ...EXTRA_IDS];
+const EXTRA_COLORS = ["#14b8a6", "#f97316", "#84cc16", "#06b6d4", "#e11d48", "#8b5cf6", "#eab308", "#10b981", "#6366f1"];
 const SEAT_MODEL = {
+  ...Object.fromEntries(EXTRA_IDS.map((id) => [id, "SK_Chr_Developer_Male_01"])),
   manager: "SK_Chr_Boss_Male_01",
   research: "SK_Chr_Business_Male_02",
   developer: "SK_Chr_Developer_Male_01",
@@ -443,6 +453,7 @@ function assign(id) {
   const want = PREFER.find(([re]) => re.test(id))[1];
   const seat2 = !seatRole.has(want) ? want : SEATS.find((s) => !seatRole.has(s)) ?? want;
   roleSeat.set(id, seat2);
+  if (!seatRole.has(seat2)) SEAT_KIND[seat2] = want;
   if (!seatRole.has(seat2)) {
     seatRole.set(seat2, id);
     dress(seat2, id);
@@ -450,15 +461,17 @@ function assign(id) {
   return seat2;
 }
 function dress(seat2, roleId, label) {
-  const [name, g] = person(roleId);
+  let [name, g] = person(roleId);
+  const taken = new Set([...seatRole.keys()].filter((s) => s !== seat2).map((s) => PROFILES[s].name));
+  if (taken.has(name)) [name, g] = [...POOL, ...RESERVE].find(([n, gender]) => gender === g && !taken.has(n)) ?? RESERVE.find(([n]) => !taken.has(n)) ?? [name, g];
   const role = label ?? prettyRole(roleId);
   const p = PROFILES[seat2];
   p.name = name;
   p.role = role;
-  p.color = KIND_COLOR[roleId] ?? p.color;
+  p.color = KIND_COLOR[roleId] ?? (EXTRA_IDS.includes(seat2) ? EXTRA_COLORS[EXTRA_IDS.indexOf(seat2)] : p.color);
   p.bio = `Sub-agent "${roleId}" (Claude Code or Codex). Its tool calls show up here live.`;
   const used = new Set(Object.entries(SEAT_MODEL).filter(([s]) => s !== seat2 && seatRole.has(s)).map(([, m]) => m));
-  SEAT_MODEL[seat2] = MODELS[g].find((m) => !used.has(m)) ?? MODELS[g][0];
+  SEAT_MODEL[seat2] = MODELS[g].find((m) => !used.has(m)) ?? MODELS[g][seatRole.size % MODELS[g].length];
 }
 const isVacant = (seat2) => seat2 !== "manager" && !seatRole.has(seat2);
 function applyTeam(team) {
@@ -676,6 +689,7 @@ const STAFF = [
   }
 ];
 export {
+  AGENT_IDS,
   BEANBAGS,
   COFFEE_SPOTS,
   CUBICLE_DESKS,

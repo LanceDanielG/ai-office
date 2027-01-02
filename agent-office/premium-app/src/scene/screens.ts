@@ -1,5 +1,6 @@
+import { SEAT_KIND, type SeatKind } from '../core/types';
 // What each agent's monitor shows: a role-specific app that moves with their real task progress.
-import type { Agent, AgentId, Task } from '../core/types';
+import type { Agent, Task } from '../core/types';
 import { PROFILES } from '../core/agents';
 import { roundRect, fitText, FONT, MONO } from './canvasTexture';
 
@@ -282,12 +283,12 @@ function locked(ctx: CanvasRenderingContext2D, w: number, h: number, s: ScreenSt
   ctx.textAlign = 'left';
 }
 
-const APPS: Record<AgentId, (ctx: CanvasRenderingContext2D, w: number, h: number, s: ScreenState) => void> = {
+const APPS: Record<SeatKind, (ctx: CanvasRenderingContext2D, w: number, h: number, s: ScreenState) => void> = {
   developer, designer, research, qa, manager,
 };
 
 export function drawScreen(ctx: CanvasRenderingContext2D, w: number, h: number, s: ScreenState) {
   ctx.clearRect(0, 0, w, h);
   if (s.agent.place !== 'desk' || s.agent.status === 'paused') return locked(ctx, w, h, s);
-  APPS[s.agent.id](ctx, w, h, s);
+  APPS[SEAT_KIND[s.agent.id]](ctx, w, h, s);
 }

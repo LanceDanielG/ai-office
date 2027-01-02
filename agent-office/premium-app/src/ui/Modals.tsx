@@ -66,7 +66,7 @@ export function WhiteboardModal() {
 
 export function MeetingModal() {
   const agents = useOffice((s) => s.agents);
-  const here = AGENT_IDS.filter((id) => agents[id].place === 'meeting');
+  const here = AGENT_IDS.filter((id) => !agents[id].vacant && agents[id].place === 'meeting');
   return (
     <Shell title="Meeting room">
       <div className="mb-3 flex items-center gap-2">
@@ -86,7 +86,7 @@ export function AssignModal() {
     <Shell title="Assign a task">
       <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-muted">Agent</label>
       <div className="mb-3 flex flex-wrap gap-1.5">
-        {AGENT_IDS.map((id) => (
+        {AGENT_IDS.filter((id) => !useOffice.getState().agents[id].vacant).map((id) => (
           <button key={id} onClick={() => setAgent(id)} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12.5px] ${agent === id ? 'border-accent bg-accent/15' : 'border-line hover:bg-white/6'}`}>
             <AgentBadge id={id} size={18} /> {PROFILES[id].name}
           </button>
@@ -109,7 +109,7 @@ export function ManagerModal() {
   return (
     <Shell title="Manager office · Task management" wide>
       <div className="mb-4 grid grid-cols-5 gap-2">
-        {AGENT_IDS.map((id) => (
+        {AGENT_IDS.filter((id) => !useOffice.getState().agents[id].vacant).map((id) => (
           <button key={id} onClick={() => { s.openModal(null); s.select(id); }} className="rounded-xl bg-black/25 p-2 text-left hover:bg-white/6">
             <div className="flex items-center gap-1.5"><AgentBadge id={id} size={20} /><span className="text-[12.5px] font-semibold">{s.agents[id].name}</span></div>
             <div className="mt-1.5"><StatusPill status={s.agents[id].status} /></div>

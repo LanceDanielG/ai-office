@@ -4,5 +4,6 @@ export {
 } from './world/layout';
 export { applyTeam, seatFor, isVacant } from './core/plugin/team';
 export { PROFILES } from './core/agents';
+export { AGENT_IDS } from './core/types';
 export { findPath } from './world/nav';
 export { STAFF } from './world/staff';

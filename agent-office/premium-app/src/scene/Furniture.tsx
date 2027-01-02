@@ -1,3 +1,4 @@
+import { SEAT_KIND, type SeatKind } from '../core/types';
 import { useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -44,7 +45,7 @@ function MonitorScreen({ id, w, h }: { id: AgentId; w: number; h: number }) {
 }
 
 /** Desk extras that make each workstation look like its owner's: [prop, x, z, rotY]. */
-const EXTRAS: Record<AgentId, [string, number, number, number?][]> = {
+const EXTRAS: Record<SeatKind, [string, number, number, number?][]> = {
   developer: [['Computer_Monitor_01', -0.62, -0.12, 0.35], ['Figure_Knight_01', 0.55, -0.3], ['Cup_Coffee_Disposable_Closed_01', 0.8, 0.05], ['Speaker_Computer_01', 0.42, -0.3]],
   designer: [['GraphicsTablet_01', 0.55, 0.12], ['Plant_Flowers_01', -0.8, -0.2], ['PencilCup_01', 0.85, -0.25]],
   research: [['Paper_Pile_01', -0.7, 0.05], ['FolderTray_01', 0.75, -0.18], ['Cup_Coffee_Disposable_Closed_01', 0.5, 0.15]],
@@ -108,7 +109,7 @@ export function Workstation({ id, x, z, rot = 0 }: { id: AgentId; x: number; z: 
       <Prop name="Computer_Mouse_01" position={[0.62, DESK_TOP + 0.01, 0.18]} />
       <Prop name="Desklamp_01" position={[-0.78, DESK_TOP, -0.28]} rot={0.4} />
       <Prop name="Computer_Tower_Modern_01" position={[0.72, 0, -0.12]} />
-      {EXTRAS[id].map(([name, ex, ez, r], i) => <Prop key={i} name={name} position={[ex, DESK_TOP, ez]} rot={r ?? 0} />)}
+      {EXTRAS[SEAT_KIND[id]].map(([name, ex, ez, r], i) => <Prop key={i} name={name} position={[ex, DESK_TOP, ez]} rot={r ?? 0} />)}
       <Prop name={isManager ? 'Chair_10' : 'Chair_05'} position={[0, 0, 0.82]} rot={Math.PI} />
       {/* name plate in the owner's color */}
       <mesh position={[0.45, DESK_TOP + 0.04, 0.4]} rotation={[-0.6, 0, 0]}>

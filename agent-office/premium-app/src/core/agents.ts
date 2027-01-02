@@ -1,3 +1,4 @@
+import { EXTRA_IDS } from './types';
 import type { Agent, AgentId, AgentProfile } from './types';
 
 export const PROFILES: Record<AgentId, AgentProfile> = {
@@ -41,10 +42,13 @@ export const PROFILES: Record<AgentId, AgentProfile> = {
 // Inside the Agent Office plugin seats stay empty until the team (from /agent-office:setup) fills them.
 const PLUGIN = (() => { try { return location.pathname.startsWith('/premium') || new URLSearchParams(location.search).has('replay'); } catch { return false; } })();
 
+// The extra seats start blank; the team fills in name, role and colour.
+for (const id of EXTRA_IDS) PROFILES[id] = { id, name: 'New hire', role: 'Agent', color: '#8b93a7', bio: '' };
+
 export function initialAgents(): Record<AgentId, Agent> {
   const out = {} as Record<AgentId, Agent>;
   for (const p of Object.values(PROFILES)) {
-    out[p.id] = { ...p, status: 'idle', currentTaskId: null, place: 'desk', speaking: false, arrived: true, vacant: PLUGIN && p.id !== 'manager' };
+    out[p.id] = { ...p, status: 'idle', currentTaskId: null, place: 'desk', speaking: false, arrived: true, vacant: EXTRA_IDS.includes(p.id) || (PLUGIN && p.id !== 'manager') };
   }
   return out;
 }

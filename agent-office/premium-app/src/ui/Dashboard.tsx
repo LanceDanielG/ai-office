@@ -76,7 +76,7 @@ function AgentActivity() {
   const selected = useOffice((s) => s.selectedId);
   return (
     <Section title="Agent Activity">
-      <div className="flex flex-col gap-1">
+      <div className="scroll-thin flex max-h-72 flex-col gap-1 overflow-y-auto pr-1">
         {AGENT_IDS.filter((id) => !agents[id].vacant).map((id) => {
           const a = agents[id];
           const t = a.currentTaskId ? tasks[a.currentTaskId] : undefined;

@@ -2,7 +2,7 @@
 // The Manager is the main Claude session; every other role takes the seat that fits it best.
 // Names are the same people as in the free office (app/src/crew.js), and each gets a
 // Synty character of the matching gender.
-import type { AgentId } from '../types';
+import { EXTRA_IDS, SEAT_KIND, type AgentId, type SeatKind } from '../types';
 import { PROFILES } from '../agents';
 
 export interface TeamRole { id: string; name?: string; kind?: string }
@@ -16,13 +16,15 @@ const FIXED: Record<string, [string, G]> = {
 const POOL: [string, G][] = [
   ['Lucas', 'm'], ['Mia', 'f'], ['Daniel', 'm'], ['Chloe', 'f'], ['Henry', 'm'], ['Lily', 'f'], ['Owen', 'm'], ['Zoe', 'f'], ['Caleb', 'm'], ['Nora', 'f'],
 ];
+// used only when the names above are already taken
+const RESERVE: [string, G][] = [['Ivy', 'f'], ['Leo', 'm'], ['Ella', 'f'], ['Max', 'm'], ['Ruby', 'f'], ['Theo', 'm']];
 export function person(roleId: string): [string, G] {
   const key = roleId.toLowerCase();
   if (FIXED[key]) return FIXED[key];
   return POOL[hash(key) % POOL.length];
 }
 
-const SPECIAL: Record<string, string> = { devops: 'DevOps', ios: 'iOS', ml: 'ML', ai: 'AI', qa: 'QA', ui: 'UI', ux: 'UX', sre: 'SRE', api: 'API' };
+const SPECIAL: Record<string, string> = { devops: 'DevOps', ios: 'iOS', ml: 'ML', ai: 'AI', qa: 'QA', ui: 'UI', ux: 'UX', cto: 'CTO', sre: 'SRE', api: 'API' };
 export const prettyRole = (id: string) => id.split(/[-_ ]/).map((w) => SPECIAL[w.toLowerCase()] ?? w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
 const KIND_COLOR: Record<string, string> = {
@@ -37,10 +39,12 @@ const PREFER: [RegExp, AgentId][] = [
   [/research|explore|doc|data|ml|ai|analy|writer/i, 'research'],
   [/.*/, 'developer'],
 ];
-const SEATS: AgentId[] = ['developer', 'designer', 'qa', 'research'];
+const SEATS: AgentId[] = ['developer', 'designer', 'qa', 'research', ...EXTRA_IDS];
+const EXTRA_COLORS = ['#14b8a6', '#f97316', '#84cc16', '#06b6d4', '#e11d48', '#8b5cf6', '#eab308', '#10b981', '#6366f1'];
 
 /** Synty character per seat; changed when the team arrives. */
 export const SEAT_MODEL: Record<AgentId, string> = {
+  ...Object.fromEntries(EXTRA_IDS.map((id) => [id, 'SK_Chr_Developer_Male_01'])),
   manager: 'SK_Chr_Boss_Male_01',
   research: 'SK_Chr_Business_Male_02',
   developer: 'SK_Chr_Developer_Male_01',
@@ -70,20 +74,24 @@ function assign(id: string): AgentId {
   const want = PREFER.find(([re]) => re.test(id))![1];
   const seat = !seatRole.has(want) ? want : SEATS.find((s) => !seatRole.has(s)) ?? want;
   roleSeat.set(id, seat);
+  if (!seatRole.has(seat)) SEAT_KIND[seat] = want as SeatKind;
   if (!seatRole.has(seat)) { seatRole.set(seat, id); dress(seat, id); }
   return seat;
 }
 
 function dress(seat: AgentId, roleId: string, label?: string) {
-  const [name, g] = person(roleId);
+  let [name, g] = person(roleId);
+  // no two people share a first name
+  const taken = new Set([...seatRole.keys()].filter((s) => s !== seat).map((s) => PROFILES[s].name));
+  if (taken.has(name)) [name, g] = [...POOL, ...RESERVE].find(([n, gender]) => gender === g && !taken.has(n)) ?? RESERVE.find(([n]) => !taken.has(n)) ?? [name, g];
   const role = label ?? prettyRole(roleId);
   const p = PROFILES[seat];
   p.name = name;
   p.role = role;
-  p.color = KIND_COLOR[roleId] ?? p.color;
+  p.color = KIND_COLOR[roleId] ?? (EXTRA_IDS.includes(seat) ? EXTRA_COLORS[EXTRA_IDS.indexOf(seat)] : p.color);
   p.bio = `Sub-agent "${roleId}" (Claude Code or Codex). Its tool calls show up here live.`;
   const used = new Set(Object.entries(SEAT_MODEL).filter(([s]) => s !== seat && seatRole.has(s as AgentId)).map(([, m]) => m));
-  SEAT_MODEL[seat] = MODELS[g].find((m) => !used.has(m)) ?? MODELS[g][0];
+  SEAT_MODEL[seat] = MODELS[g].find((m) => !used.has(m)) ?? MODELS[g][seatRole.size % MODELS[g].length];
 }
 
 export const isVacant = (seat: AgentId) => seat !== 'manager' && !seatRole.has(seat);

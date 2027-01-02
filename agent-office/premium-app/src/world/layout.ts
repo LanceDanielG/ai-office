@@ -175,6 +175,8 @@ export const DESKS: Record<AgentId, { x: number; z: number }> = {
   designer: CUBICLE_DESKS[11],
   qa: CUBICLE_DESKS[12],
   manager: { x: -6.25, z: -11.2 },
+  // the rest of a bigger team; the last two cubicles stay with the background staff
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5, 8, 9, 10].map((desk, i) => [`seat${i + 1}`, CUBICLE_DESKS[desk]])),
 };
 const isAgentDesk = (x: number, z: number) => Object.values(DESKS).some((d) => d.x === x && d.z === z);
 /** Cubicles of the rest of the staff (not agents). */
